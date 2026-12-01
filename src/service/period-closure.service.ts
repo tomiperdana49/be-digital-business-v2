@@ -26,6 +26,12 @@ export class PeriodClosureService {
         return this.repository.getAll();
     }
 
+    /** Status satu periode untuk ditampilkan di halaman komisi (semua user login). */
+    async status(year: number, month: number): Promise<{ year: number; month: number; closed: boolean; closedAt: Date | null }> {
+        const row = (await this.repository.getAll()).find(r => r.year === year && r.month === month);
+        return { year, month, closed: !!row, closedAt: row?.closed_at ?? null };
+    }
+
     async close(year: number, month: number, closedBy: string): Promise<void> {
         const { endDate } = periodHelper.getStartAndEndDateForMonth(year, month);
         const today = new Date().toLocaleDateString('en-CA');

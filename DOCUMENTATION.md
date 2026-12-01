@@ -137,7 +137,7 @@ gemini.md        # Panduan konteks proyek untuk AI assistant
 | `FEEDBACK_SHEET_URL` | Link spreadsheet feedback, ditampilkan sebagai tombol di notifikasi Google Chat (opsional) | `''` |
 | `CLIENT_API_KEYS` | API key untuk client eksternal (`/commission/:email`), pisahkan dengan koma kalau lebih dari satu (untuk rotasi). Kosong = endpoint client membalas `503` | `''` |
 | `TV_DISPLAY_KEY` | Key layar TV tanpa login (FE: `/tv?key=...`); kosong = `/tv/mrc` selalu `404` | `''` |
-| `PERIOD_CLOSER_EMAILS` | Email yang boleh close / buka periode komisi (§9.1), pisahkan dengan koma | `tomi@nusa.id` |
+| `PERIOD_CLOSER_EMAILS` | Email yang boleh close / buka periode komisi (§9.1), pisahkan dengan koma | `tomi@nusa.id,cristin@nusa.id` |
 
 Semua nilai ini diekspor terstruktur lewat [`src/config/app.ts`](src/config/app.ts) sebagai object `config`. **Jangan** memanggil `process.env` di file lain.
 
@@ -418,7 +418,7 @@ Method yang tersedia:
   - tidak bisa diedit lewat `PATCH /invoice/snapshot/:ai` dan referral (`PUT`/`DELETE /invoice/snapshot/:ai/referral`) kalau `paid_date` atau `implementator_period_date`-nya jatuh di periode itu.
 - Close baru bisa dilakukan setelah tanggal 25 periode itu lewat. Close dan buka hanya untuk email di `PERIOD_CLOSER_EMAILS`; admin lain hanya bisa melihat daftar.
 - Yang tetap jalan: *carry over* implementator yang terlambat diisi (dialihkan ke periode berjalan, bukan ke periode yang di-close). Komisi dihitung saat dibaca dari data snapshot periode itu, jadi angkanya tetap selama datanya tidak berubah.
-- Endpoint: `GET /period/closure` (admin; berisi `canClose`), `POST /period/closure` `{year, month}`, `DELETE /period/closure/:year/:month`.
+- Endpoint: `GET /period/closure` (admin; berisi `canClose`), `POST /period/closure` `{year, month}`, `DELETE /period/closure/:year/:month`, dan `GET /period/closure/status?year=&month=` (semua user login; `{closed, closedAt}` untuk label "Periode ditutup" di halaman komisi bulanan).
 
 ---
 

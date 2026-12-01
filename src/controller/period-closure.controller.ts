@@ -24,6 +24,12 @@ export class PeriodClosureController {
         return ApiResponse.success(c, { closures, canClose: canClose(c.get('user')) }, "Period closures retrieved successfully");
     }
 
+    async status(c: Context) {
+        const { year, month } = parsePeriod(c.req.query('year'), c.req.query('month'));
+        const status = await this.periodClosureService.status(year, month);
+        return ApiResponse.success(c, status, "Period status retrieved successfully");
+    }
+
     async close(c: Context) {
         const user = c.get('user');
         if (!canClose(user)) throw new ForbiddenException('Hanya user tertentu yang bisa close periode');

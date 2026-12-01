@@ -26,7 +26,7 @@ export const config = {
   },
   period: {
     // Email yang boleh close / buka periode komisi (pisahkan dengan koma)
-    closerEmails: (process.env.PERIOD_CLOSER_EMAILS || 'tomi@nusa.id').split(',').map(e => e.trim().toLowerCase()).filter(Boolean),
+    closerEmails: (process.env.PERIOD_CLOSER_EMAILS || 'tomi@nusa.id,cristin@nusa.id').split(',').map(e => e.trim().toLowerCase()).filter(Boolean),
   },
   auth: {
     apiUrl: process.env.AUTH_API_URL || '',

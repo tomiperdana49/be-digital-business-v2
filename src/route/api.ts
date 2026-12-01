@@ -108,6 +108,7 @@ api.get('/target', authMiddleware, adminMiddleware, (c) => targetController.list
 api.put('/target', authMiddleware, adminMiddleware, (c) => targetController.upsert(c));
 api.delete('/target/:id', authMiddleware, adminMiddleware, (c) => targetController.delete(c));
 // Close periode komisi: daftar untuk admin; close / buka hanya email di PERIOD_CLOSER_EMAILS (dicek di controller)
+api.get('/period/closure/status', authMiddleware, (c) => periodClosureController.status(c)); // ?year=&month=, untuk label "Periode ditutup" di halaman komisi
 api.get('/period/closure', authMiddleware, adminMiddleware, (c) => periodClosureController.list(c));
 api.post('/period/closure', authMiddleware, adminMiddleware, (c) => periodClosureController.close(c));
 api.delete('/period/closure/:year/:month', authMiddleware, adminMiddleware, (c) => periodClosureController.reopen(c));

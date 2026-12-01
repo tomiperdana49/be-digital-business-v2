@@ -126,7 +126,7 @@ CREATE TABLE referrals (
 
 -- Close periode komisi manual: periode (year, month = periode 26-25 yang berakhir di bulan itu) yang ada di sini
 -- tidak di-sync ulang oleh job dan datanya tidak bisa diedit dari halaman admin, sampai dibuka lagi.
--- Close / buka hanya oleh email di env PERIOD_CLOSER_EMAILS (default tomi@nusa.id).
+-- Close / buka hanya oleh email di env PERIOD_CLOSER_EMAILS (default tomi@nusa.id, cristin@nusa.id).
 CREATE TABLE period_closures (
     year INT NOT NULL,
     month INT NOT NULL,
