@@ -143,6 +143,20 @@ export class EmployeeRepository implements IEmployeeRepository {
         return result;
     }
 
+    // Hanya mengisi mapping yang belum ada; mapping yang sudah ada (termasuk yang diatur admin) tidak diubah
+    async insertManagerMappingIfMissing(employeeId: number, managerId: number, year: number, month: number): Promise<boolean> {
+        const query = `
+            INSERT INTO employee_manager_snapshots (employee_id, manager_id, year, month)
+            SELECT ?, ?, ?, ? FROM DUAL
+            WHERE NOT EXISTS (
+                SELECT 1 FROM employee_manager_snapshots
+                WHERE employee_id = ? AND year = ? AND month = ?
+            )
+        `;
+        const [result]: any = await this.dbPool.query(query, [employeeId, managerId, year, month, employeeId, year, month]);
+        return result.affectedRows === 1;
+    }
+
     async getEmployeeByEmployeeId(employeeId: string): Promise<any | null> {
         const query = `
             SELECT 

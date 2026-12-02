@@ -7,6 +7,7 @@ import { PeriodHelper } from '../helper/period';
 import { PeriodClosureRepository } from '../repository/period-closure.repository';
 import { PeriodClosureService } from '../service/period-closure.service';
 import { format } from 'date-fns';
+import { EmployeeRepository } from '../repository/employee.repository';
 
 const nisRepository = new NisRepository(nisPool);
 const nisService = new NisService(nisRepository);
@@ -14,6 +15,7 @@ const snapshotRepository = new SnapshotRepository(dashboardPool);
 const snapshotService = new SnapshotService(snapshotRepository, nisService);
 const periodHelper = new PeriodHelper();
 const periodClosureService = new PeriodClosureService(new PeriodClosureRepository(dashboardPool));
+const employeeRepository = new EmployeeRepository(dashboardPool);
 
 // SE booster 15%: pelanggan internet bisnis (access_business) juga dihitung cross-sell, selain produk resell/digital.
 // Hanya untuk pembayaran mulai periode Des 2026, supaya periode lama tidak berubah.
@@ -170,6 +172,22 @@ async function carryOverLateImplementators() {
     }
 }
 
+// Halaman manager (SM) membaca tim dari employee_manager_snapshots per periode.
+// Pastikan periode berjalan sudah ter-mapping, supaya tim tidak kosong setelah cut off tanggal 26.
+async function ensureManagerMappingForCurrentPeriod() {
+    try {
+        const { year, month } = periodHelper.getPeriodByDate(new Date());
+        const staff = (await employeeRepository.getActiveEmployees()).filter(emp => emp.manager_id != null);
+        let inserted = 0;
+        for (const emp of staff) {
+            if (await employeeRepository.insertManagerMappingIfMissing(emp.id, emp.manager_id, year, month)) inserted++;
+        }
+        if (inserted > 0) console.log(`[SYNC] Manager mapping ${year}-${month}: ${inserted} baris baru`);
+    } catch (err: any) {
+        console.error(`[SYNC ERROR] Manager mapping gagal: ${err.message}`);
+    }
+}
+
 async function main() {
     // Tanpa argumen: periode berjalan, ditambah periode sebelumnya mulai tanggal 26
     const periods = process.argv[2]
@@ -177,6 +195,7 @@ async function main() {
         : periodHelper.getPeriodsToSync();
 
     if (!process.argv[2]) {
+        await ensureManagerMappingForCurrentPeriod();
         await carryOverLateImplementators();
     }
 
