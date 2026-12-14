@@ -193,6 +193,8 @@ Insert/update ke tabel ini pakai `INSERT ... ON DUPLICATE KEY UPDATE` (upsert be
 
 **Tabel `referrals`** — pemberi lead (Referral Internal) per invoice, diisi admin lewat `/invoice` (lihat §8.7). PK `ai` (= `snapshots.ai`), `referrer_id`, `note`, `created_by`, `created_at`, `updated_at`. Sengaja terpisah dari `snapshots`: mengisinya tidak membuat baris jadi `is_adjust`, dan job sync tidak menyentuhnya (baris snapshot yang dihapus lalu diinsert ulang tetap ter-join lewat `ai`).
 
+**Tabel `trainings` + `training_trainers`** — Komisi Training Berbayar per invoice, diisi admin lewat `/invoice` (lihat §8.8). `trainings`: PK `ai`, `accommodation` (akomodasi/transport, Rp), `note`, `created_by`, timestamps. `training_trainers`: PK (`ai`, `trainer_id`), satu baris per trainer. Terpisah dari `snapshots` dengan alasan yang sama seperti `referrals`.
+
 ### 5.2 NIS DB (`nisPool`) — sistem billing legacy eksternal, read-only
 
 Tabel-tabel ini **bukan** milik aplikasi ini — hanya dibaca (skema PascalCase, tidak ada file DDL-nya di repo ini). Referensi dari [`nis.repository.ts`](src/repository/nis.repository.ts):
@@ -391,6 +393,16 @@ Kolaborasi antar sales: Account Manager yang memberi lead (assist) dapat komisi 
 - Validasi saat diisi (`PUT /invoice/snapshot/:ai/referral`): pemberi lead Account Manager aktif, bukan sales invoice itu; invoice `new` dan `paid_date >= REFERRAL_FROM`; satu pemberi lead per customer (`customer_id` snapshot).
 - Kalau sync kemudian mengubah status invoice yang sudah diberi referral, komisinya jadi 0 dan ditandai `eligible: false`.
 
+### 8.8 Komisi Training Berbayar (`Calculate.trainingCommission`)
+
+SE bagian III: trainer internal (siapa pun karyawan, termasuk AM invoice itu kalau ia sendiri yang membawakan) dapat **50% × (DPP training − akomodasi/transport)**, dibagi rata ke semua trainer. One time, bukan new MRC, setelah invoice lunas.
+
+- Invoice training di NIS = baris "Setup" (ServiceId `Setup`, InvoiceType 8). Sync resell membacanya sebagai `new`, jadi admin harus mengubah statusnya ke `setup` (MRC 0, `is_adjust`) dulu lewat edit snapshot. Baru setelah itu trainer bisa diisi.
+- Hanya baris status `setup` dengan `paid_date >= TRAINING_FROM` (`2026-11-26`, periode Desember 2026). Periode sebelumnya (aturan lama 5%) tidak berubah.
+- Masuk **Total Commission** trainer (`commission.training`) dan pool 25% manager-nya. Tidak menambah MRC, subscription, New Customer, maupun New MRC.
+- Validasi saat diisi (`PUT /invoice/snapshot/:ai/training`): minimal satu trainer, karyawan aktif di tabel `employees`; akomodasi 0 s/d DPP. Trainer yang tidak ada di Salesboard tetap dibayar manual.
+- Kalau status invoice kemudian bukan `setup`, komisinya jadi 0 dan ditandai `eligible: false`.
+
 ## 9. Periode Fiskal (Cut-off 26–25)
 
 Diimplementasikan di [`PeriodHelper`](src/helper/period.ts) dan dipakai konsisten di seluruh endpoint invoice/commission (kecuali endpoint `*Yearly` yang otomatis loop 12 bulan).
@@ -483,6 +495,10 @@ Query param opsional untuk semua: `?month=&year=` (default: periode berjalan, cu
 | GET | `/invoice/referrer-candidates` | (admin) Account Manager aktif, kandidat pemberi lead |
 | PUT | `/invoice/snapshot/:ai/referral` | (admin) Body `{ referrerId, note? }`: isi/ganti pemberi lead. Tidak mengubah snapshot/`is_adjust` |
 | DELETE | `/invoice/snapshot/:ai/referral` | (admin) Hapus pemberi lead |
+| GET | `/invoice/:id/training` | Invoice training milik trainer `:id` (§8.8): `value`, `count`, `deals[]` (invoice, sales, `dpp`, `accommodation`, `commissionBase`, `trainerCount`, `commission`, `eligible`, `note`) |
+| GET | `/invoice/trainer-candidates` | (admin) Karyawan aktif, kandidat trainer |
+| PUT | `/invoice/snapshot/:ai/training` | (admin) Body `{ trainerIds: string[], accommodation?, note? }`: isi/ganti trainer. Tidak mengubah snapshot/`is_adjust` |
+| DELETE | `/invoice/snapshot/:ai/training` | (admin) Hapus data training |
 
 **Contoh response** `GET /invoice/E001/internal`:
 ```json

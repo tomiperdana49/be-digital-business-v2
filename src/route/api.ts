@@ -83,12 +83,16 @@ api.get('/invoice/account-manager', authMiddleware, adminMiddleware, (c) => invo
 api.get('/invoice/referrer-candidates', authMiddleware, adminMiddleware, (c) => invoiceController.referrerCandidates(c));
 api.put('/invoice/snapshot/:ai/referral', authMiddleware, adminMiddleware, (c) => invoiceController.setReferral(c));
 api.delete('/invoice/snapshot/:ai/referral', authMiddleware, adminMiddleware, (c) => invoiceController.deleteReferral(c));
+api.get('/invoice/trainer-candidates', authMiddleware, adminMiddleware, (c) => invoiceController.trainerCandidates(c));
+api.put('/invoice/snapshot/:ai/training', authMiddleware, adminMiddleware, (c) => invoiceController.setTraining(c));
+api.delete('/invoice/snapshot/:ai/training', authMiddleware, adminMiddleware, (c) => invoiceController.deleteTraining(c));
 api.get('/invoice/:id/internal', authMiddleware, employeeAccess, (c) => invoiceController.internalInvoice(c));
 api.get('/invoice/:id/implementator', authMiddleware, employeeAccess, (c) => invoiceController.implementatorInvoice(c));
 api.get('/invoice/:id/implementator/churn', authMiddleware, employeeAccess, (c) => invoiceController.implementatorChurn(c));
 api.get('/invoice/:id/resell', authMiddleware, employeeAccess, (c) => invoiceController.resellInvoice(c));
 api.get('/invoice/:id/sales/churn', authMiddleware, employeeAccess, (c) => invoiceController.salesChurn(c));
 api.get('/invoice/:id/referral', authMiddleware, employeeAccess, (c) => invoiceController.referralInvoice(c));
+api.get('/invoice/:id/training', authMiddleware, employeeAccess, (c) => invoiceController.trainingInvoice(c));
 
 // Protected Commission Routes
 api.get('/commission/:id/implementator', authMiddleware, employeeAccess, (c) => commissionController.implementatorCommission(c));

@@ -13,6 +13,13 @@ export const NEW_RULE_CUTOFF_DATE = '2026-07-26';
  */
 export const REFERRAL_FROM = '2026-10-26';
 
+/**
+ * SE Komisi Training Berbayar (50% DPP training) berlaku untuk invoice dengan paid_date mulai tanggal ini
+ * (periode Desember 2026). Periode sebelumnya tidak berubah.
+ */
+export const TRAINING_FROM = '2026-11-26';
+export const TRAINING_COMMISSION_PERCENTAGE = 50;
+
 export class Calculate {
     /**
      * Komisi pemberi lead (assist) Referral Internal, sekali bayar di invoice registrasi pertama (status 'new'):
@@ -26,6 +33,22 @@ export class Calculate {
     /** Invoice yang bisa diberi pemberi lead: registrasi pertama (status 'new') dengan paid_date >= REFERRAL_FROM. */
     static isReferralEligible(status: string, paidDate: string | null): boolean {
         return status === 'new' && !!paidDate && paidDate >= REFERRAL_FROM;
+    }
+
+    /**
+     * Komisi trainer internal (SE Komisi Training Berbayar): 50% x (DPP training - akomodasi/transport),
+     * dibagi rata ke semua trainer. One time, bukan new MRC.
+     */
+    static trainingCommission(dpp: number, accommodation: number, trainerCount: number): { base: number; totalCommission: number; commissionAmount: number; commissionPercentage: number } {
+        const base = Math.max((Number(dpp) || 0) - (Number(accommodation) || 0), 0);
+        const totalCommission = base * (TRAINING_COMMISSION_PERCENTAGE / 100);
+        const commissionAmount = trainerCount > 0 ? totalCommission / trainerCount : 0;
+        return { base, totalCommission, commissionAmount, commissionPercentage: TRAINING_COMMISSION_PERCENTAGE };
+    }
+
+    /** Invoice yang bisa diberi trainer: baris status 'setup' (fee training, MRC 0) dengan paid_date >= TRAINING_FROM. */
+    static isTrainingEligible(status: string, paidDate: string | null): boolean {
+        return status === 'setup' && !!paidDate && paidDate >= TRAINING_FROM;
     }
 
     /**

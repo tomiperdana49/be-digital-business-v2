@@ -124,6 +124,25 @@ CREATE TABLE referrals (
     INDEX idx_referrals_referrer (referrer_id)
 );
 
+-- Komisi Training Berbayar (SE): trainer internal per invoice training, diisi admin lewat /invoice.
+-- Komisi = 50% x (DPP - akomodasi) dibagi rata ke semua trainer. Invoice harus berstatus 'setup' (MRC 0).
+-- Terpisah dari snapshots (sama seperti referrals) supaya tidak tersentuh job sync.
+CREATE TABLE trainings (
+    ai INT PRIMARY KEY,
+    accommodation DECIMAL(15,2) NOT NULL DEFAULT 0,
+    note VARCHAR(255) NULL,
+    created_by VARCHAR(20) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE training_trainers (
+    ai INT NOT NULL,
+    trainer_id VARCHAR(20) NOT NULL,
+    PRIMARY KEY (ai, trainer_id),
+    INDEX idx_training_trainers_trainer (trainer_id)
+);
+
 -- Close periode komisi manual: periode (year, month = periode 26-25 yang berakhir di bulan itu) yang ada di sini
 -- tidak di-sync ulang oleh job dan datanya tidak bisa diedit dari halaman admin, sampai dibuka lagi.
 -- Close / buka hanya oleh email di env PERIOD_CLOSER_EMAILS (default tomi@nusa.id, cristin@nusa.id).

@@ -66,6 +66,30 @@ export interface ISnapshotRepository {
     upsertReferral(ai: number, referrerId: string, note: string | null, createdBy: string): Promise<any>;
     deleteReferral(ai: number): Promise<any>;
     getReferrerCandidates(): Promise<any[]>;
+    getTrainingInvoice(trainerId: string, startDate: string, endDate: string): Promise<any[]>;
+    getTrainingsByAis(ais: number[]): Promise<any[]>;
+    upsertTraining(ai: number, trainerIds: string[], accommodation: number, note: string | null, createdBy: string): Promise<void>;
+    deleteTraining(ai: number): Promise<void>;
+    getTrainerCandidates(): Promise<any[]>;
+}
+
+/** Deal training untuk trainer: invoice training berbayar (status setup) yang dibawakan orang ini. */
+export interface TrainingDeal extends SalesDeal {
+    sellerEmployeeId: string | null;
+    sellerName: string | null;
+    accommodation: number;
+    commissionBase: number;
+    trainerCount: number;
+    commissionPercentage: number;
+    commission: number;
+    eligible: boolean;
+    note: string | null;
+}
+
+export interface SalesTraining {
+    value: number;
+    count: number;
+    deals: TrainingDeal[];
 }
 
 /** Deal referral untuk pemberi lead: invoice registrasi pertama yang lead-nya dari orang ini. */
@@ -196,4 +220,8 @@ export interface ISnapshotService {
     deleteReferral(ai: number): Promise<void>;
     getSnapshotByAi(ai: number): Promise<any | null>;
     getReferrerCandidates(): Promise<any[]>;
+    getTrainingSummary(trainerId: string, startDate: string, endDate: string): Promise<SalesTraining>;
+    setTraining(ai: number, trainerIds: string[], accommodation: number, note: string | null, createdBy: string): Promise<void>;
+    deleteTraining(ai: number): Promise<void>;
+    getTrainerCandidates(): Promise<any[]>;
 }

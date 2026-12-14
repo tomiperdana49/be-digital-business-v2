@@ -164,6 +164,93 @@ export class SnapshotRepository implements ISnapshotRepository {
         return result;
     }
 
+    /**
+     * Invoice training yang trainerId ikut membawakan, paid_date di periode (semua status; kelayakan dicek di service).
+     * trainer_count = jumlah trainer invoice itu (komisi dibagi rata).
+     */
+    async getTrainingInvoice(trainerId: string, startDate: string, endDate: string): Promise<any[]> {
+        const query = `
+            SELECT s.*, t.accommodation, t.note AS training_note, se.name AS sales_name,
+                (SELECT COUNT(*) FROM training_trainers x WHERE x.ai = t.ai) AS trainer_count
+            FROM training_trainers tt
+            INNER JOIN trainings t ON t.ai = tt.ai
+            INNER JOIN snapshots s ON s.ai = tt.ai
+            LEFT JOIN employees se ON se.employee_id = s.sales_id
+            WHERE tt.trainer_id = ?
+              AND s.paid_date BETWEEN ? AND ?
+            ORDER BY s.paid_date, s.ai
+        `;
+        const [rows] = await this.dbPool.query(query, [trainerId, startDate, endDate]);
+        return rows as any[];
+    }
+
+    /** Data training (akomodasi, catatan, trainer) untuk sekumpulan ai, dipakai daftar /invoice. */
+    async getTrainingsByAis(ais: number[]): Promise<any[]> {
+        if (ais.length === 0) return [];
+        const query = `
+            SELECT t.ai, t.accommodation, t.note, tt.trainer_id, e.name AS trainer_name
+            FROM trainings t
+            LEFT JOIN training_trainers tt ON tt.ai = t.ai
+            LEFT JOIN employees e ON e.employee_id = tt.trainer_id
+            WHERE t.ai IN (?)
+            ORDER BY t.ai, e.name
+        `;
+        const [rows] = await this.dbPool.query(query, [ais]);
+        return rows as any[];
+    }
+
+    /** Simpan/ganti data training satu invoice beserta seluruh trainer-nya (atomic). */
+    async upsertTraining(ai: number, trainerIds: string[], accommodation: number, note: string | null, createdBy: string): Promise<void> {
+        const conn = await this.dbPool.getConnection();
+        try {
+            await conn.beginTransaction();
+            await conn.query(
+                `INSERT INTO trainings (ai, accommodation, note, created_by)
+                 VALUES (?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE accommodation = VALUES(accommodation), note = VALUES(note), created_by = VALUES(created_by)`,
+                [ai, accommodation, note, createdBy]
+            );
+            await conn.query(`DELETE FROM training_trainers WHERE ai = ?`, [ai]);
+            await conn.query(
+                `INSERT INTO training_trainers (ai, trainer_id) VALUES ?`,
+                [trainerIds.map(id => [ai, id])]
+            );
+            await conn.commit();
+        } catch (err) {
+            await conn.rollback();
+            throw err;
+        } finally {
+            conn.release();
+        }
+    }
+
+    async deleteTraining(ai: number): Promise<void> {
+        const conn = await this.dbPool.getConnection();
+        try {
+            await conn.beginTransaction();
+            await conn.query(`DELETE FROM training_trainers WHERE ai = ?`, [ai]);
+            await conn.query(`DELETE FROM trainings WHERE ai = ?`, [ai]);
+            await conn.commit();
+        } catch (err) {
+            await conn.rollback();
+            throw err;
+        } finally {
+            conn.release();
+        }
+    }
+
+    /** Kandidat trainer: semua karyawan aktif di Salesboard (SE: siapa pun karyawan internal, termasuk AM). */
+    async getTrainerCandidates(): Promise<any[]> {
+        const query = `
+            SELECT employee_id, name, photo_profile, job_position
+            FROM employees
+            WHERE deactivated_at IS NULL
+            ORDER BY name
+        `;
+        const [rows] = await this.dbPool.query(query);
+        return rows as any[];
+    }
+
     /** Account Manager aktif, kandidat pemberi lead. */
     async getReferrerCandidates(): Promise<any[]> {
         const query = `

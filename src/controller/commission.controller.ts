@@ -216,13 +216,15 @@ export class CommissionController {
         ]);
 
         const months = await Promise.all(periods.map(async period => {
-            const [own, staff, crossSellDeals, referral] = await Promise.all([
+            const [own, staff, crossSellDeals, referral, training] = await Promise.all([
                 this.snapshotService.getSalesNewMrcSummary(employee.employee_id, period.startDate, period.endDate),
                 this.employeeService.getStaffForPeriod(employee.id, period.year, period.month),
                 // Deal cross-sell seluruh sales di periode, dibagi per orang (kredit ke AM Resell)
                 this.snapshotService.getCrossSellDeals(period.startDate, period.endDate),
                 // Komisi Referral Internal orang ini sebagai pemberi lead
-                this.snapshotService.getReferralSummary(employee.employee_id, period.startDate, period.endDate)
+                this.snapshotService.getReferralSummary(employee.employee_id, period.startDate, period.endDate),
+                // Komisi Training Berbayar orang ini sebagai trainer
+                this.snapshotService.getTrainingSummary(employee.employee_id, period.startDate, period.endDate)
             ]);
             // Churn diambil sekali dari NIS untuk sales ini + semua staff-nya
             const churn = await this.snapshotService.getSalesChurnSummary(
@@ -263,6 +265,11 @@ export class CommissionController {
                     value: Math.round(referral.value),
                     count: referral.count,
                     deals: referral.deals.filter(d => d.eligible).map(({ eligible, ...deal }) => ({ ...deal, commission: Math.round(deal.commission) }))
+                },
+                training: {
+                    value: Math.round(training.value),
+                    count: training.count,
+                    deals: training.deals.filter(d => d.eligible).map(({ eligible, ...deal }) => ({ ...deal, commission: Math.round(deal.commission) }))
                 },
                 churn: churn.get(employee.employee_id)!,
                 team: staff.length

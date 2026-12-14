@@ -1,5 +1,5 @@
-import { CrossSellDealEntry, ISnapshotRepository, ISnapshotService, ReferralDeal, SalesChurnSummary, SalesCrossSell, SalesDeal, SalesNewMrcSummary, SalesReferral, SnapshotData, SnapshotListFilters, SnapshotUpdateData } from '../interface/snapshot.interface';
-import { Calculate, REFERRAL_FROM } from '../helper/calculate';
+import { CrossSellDealEntry, ISnapshotRepository, ISnapshotService, ReferralDeal, SalesChurnSummary, SalesCrossSell, SalesDeal, SalesNewMrcSummary, SalesReferral, SalesTraining, SnapshotData, SnapshotListFilters, SnapshotUpdateData, TrainingDeal } from '../interface/snapshot.interface';
+import { Calculate, REFERRAL_FROM, TRAINING_FROM } from '../helper/calculate';
 import { BadRequestException, ConflictException, NotFoundException } from '../helper/exception';
 import { INisService } from '../interface/nis.interface';
 import { PeriodHelper } from '../helper/period';
@@ -36,6 +36,10 @@ const CUST_LAMA_CLAIM_UNTIL: Record<string, string> = {
 
 const claimsCustLama = (managerId: string, endDate: string): boolean =>
     !!CUST_LAMA_CLAIM_UNTIL[managerId] && endDate <= CUST_LAMA_CLAIM_UNTIL[managerId];
+
+/** Total Commission satu orang: new + recurring + referral (pemberi lead) + training (trainer). */
+const totalCommissionOf = (d: { commissionNew: number; commissionRecurring: number; commissionReferral: number; commissionTraining: number }): number =>
+    d.commissionNew + d.commissionRecurring + d.commissionReferral + d.commissionTraining;
 
 export class SnapshotService implements ISnapshotService {
     constructor(
@@ -76,6 +80,102 @@ export class SnapshotService implements ISnapshotService {
         const subscription = Number(row.subscription) || 0;
         const mrc = this.applyMrcOverride(row, Calculate.mrc(subscription, Number(row.month_period) || 1, 'new'));
         return { eligible, mrc, ...Calculate.referralCommission(row.service_type, mrc) };
+    }
+
+    /**
+     * Komisi satu trainer untuk satu baris training. Hanya baris status 'setup' dengan paid_date >= TRAINING_FROM;
+     * kalau sync/admin mengubah statusnya, komisi jadi 0 dan ditandai eligible = false.
+     */
+    private trainingCommissionFor(row: any): { eligible: boolean; base: number; commissionAmount: number; commissionPercentage: number } {
+        const trainerCount = Number(row.trainer_count) || 0;
+        const eligible = Calculate.isTrainingEligible(row.status, toDateString(row.paid_date)) && trainerCount > 0;
+        const res = Calculate.trainingCommission(Number(row.subscription) || 0, Number(row.accommodation) || 0, trainerCount);
+        if (!eligible) {
+            return { eligible, base: res.base, commissionAmount: 0, commissionPercentage: 0 };
+        }
+        return { eligible, base: res.base, commissionAmount: res.commissionAmount, commissionPercentage: res.commissionPercentage };
+    }
+
+    async getTrainingSummary(trainerId: string, startDate: string, endDate: string): Promise<SalesTraining> {
+        const rows = endDate >= TRAINING_FROM
+            ? await this.snapshotRepository.getTrainingInvoice(trainerId, startDate, endDate)
+            : [];
+        const invoiceDates = rows.length
+            ? new Map<number, any>((await this.nisService.getInvoiceDatesByAi(rows.map((r: any) => Number(r.ai)))).map((r: any) => [Number(r.ai), r]))
+            : new Map<number, any>();
+
+        const deals: TrainingDeal[] = rows.map((row: any) => {
+            const res = this.trainingCommissionFor(row);
+            return {
+                ...this.toDeal(row, 0, invoiceDates),
+                sellerEmployeeId: row.sales_id ?? null,
+                sellerName: row.sales_name ?? null,
+                accommodation: Number(row.accommodation) || 0,
+                commissionBase: res.base,
+                trainerCount: Number(row.trainer_count) || 0,
+                commissionPercentage: res.commissionPercentage,
+                commission: res.commissionAmount,
+                eligible: res.eligible,
+                note: row.training_note ?? null
+            };
+        });
+
+        const eligibleDeals = deals.filter(d => d.eligible);
+        return {
+            value: eligibleDeals.reduce((sum, d) => sum + d.commission, 0),
+            count: eligibleDeals.length,
+            deals
+        };
+    }
+
+    async getTrainerCandidates(): Promise<any> {
+        const rows = await this.snapshotRepository.getTrainerCandidates();
+        return rows.map((row: any) => ({
+            employeeId: row.employee_id,
+            name: row.name,
+            photoProfile: row.photo_profile || '',
+            jobPosition: row.job_position || ''
+        }));
+    }
+
+    /**
+     * Isi/ganti trainer satu invoice training (SE Komisi Training Berbayar). Invoice harus berstatus 'setup'
+     * (fee training, bukan MRC) dengan paid_date >= TRAINING_FROM; trainer = karyawan aktif, boleh AM invoice itu;
+     * akomodasi/transport 0 s/d DPP.
+     */
+    async setTraining(ai: number, trainerIds: string[], accommodation: number, note: string | null, createdBy: string): Promise<void> {
+        const snapshot = await this.snapshotRepository.getSnapshotByAi(ai);
+        if (!snapshot) {
+            throw new NotFoundException('Snapshot not found');
+        }
+        if (snapshot.status !== 'setup') {
+            throw new BadRequestException('Komisi training hanya untuk invoice berstatus Setup. Ubah status invoice ke Setup dulu (MRC 0).');
+        }
+        if (!Calculate.isTrainingEligible(snapshot.status, toDateString(snapshot.paid_date))) {
+            throw new BadRequestException(`Komisi training hanya untuk invoice dengan Paid Date mulai ${TRAINING_FROM}`);
+        }
+
+        const uniqueIds = Array.from(new Set(trainerIds));
+        if (uniqueIds.length === 0) {
+            throw new BadRequestException('Minimal satu trainer');
+        }
+        for (const id of uniqueIds) {
+            const trainer = await this.snapshotRepository.getEmployeeByEmployeeId(id);
+            if (!trainer || trainer.deactivated_at) {
+                throw new BadRequestException(`Trainer ${id} tidak ditemukan atau sudah tidak aktif`);
+            }
+        }
+
+        const dpp = Number(snapshot.subscription) || 0;
+        if (!Number.isFinite(accommodation) || accommodation < 0 || accommodation > dpp) {
+            throw new BadRequestException(`Akomodasi harus antara 0 dan DPP invoice (${dpp})`);
+        }
+
+        await this.snapshotRepository.upsertTraining(ai, uniqueIds, accommodation, note, createdBy);
+    }
+
+    async deleteTraining(ai: number): Promise<void> {
+        await this.snapshotRepository.deleteTraining(ai);
     }
 
     async getReferralSummary(referrerId: string, startDate: string, endDate: string): Promise<SalesReferral> {
@@ -173,6 +273,17 @@ export class SnapshotService implements ISnapshotService {
 
         const newResellServiceIds = new Set(newResellServiceIdRows.map((r: any) => r.customer_service_id));
 
+        // Data training (trainer, akomodasi) per ai untuk baris di halaman ini
+        const trainingRows = await this.snapshotRepository.getTrainingsByAis(rows.map((r: any) => Number(r.ai)));
+        const trainingByAi = new Map<number, { accommodation: number; note: string | null; trainers: { employeeId: string; name: string }[] }>();
+        for (const t of trainingRows) {
+            const key = Number(t.ai);
+            if (!trainingByAi.has(key)) {
+                trainingByAi.set(key, { accommodation: Number(t.accommodation) || 0, note: t.note ?? null, trainers: [] });
+            }
+            if (t.trainer_id) trainingByAi.get(key)!.trainers.push({ employeeId: t.trainer_id, name: t.trainer_name || '' });
+        }
+
         const items = rows.map(row => {
             const subscription = Number(row.subscription) || 0;
             const monthPeriod = Number(row.month_period) || 1;
@@ -243,7 +354,23 @@ export class SnapshotService implements ISnapshotService {
                         };
                     })()
                     : null,
-                referralEligible: Calculate.isReferralEligible(row.status, toDateString(row.paid_date))
+                referralEligible: Calculate.isReferralEligible(row.status, toDateString(row.paid_date)),
+                training: trainingByAi.has(Number(row.ai))
+                    ? (() => {
+                        const t = trainingByAi.get(Number(row.ai))!;
+                        const res = this.trainingCommissionFor({ ...row, accommodation: t.accommodation, trainer_count: t.trainers.length });
+                        return {
+                            trainers: t.trainers,
+                            accommodation: t.accommodation,
+                            note: t.note,
+                            eligible: res.eligible,
+                            commissionBase: res.base,
+                            commissionPercentage: res.commissionPercentage,
+                            commissionPerTrainer: res.commissionAmount
+                        };
+                    })()
+                    : null,
+                trainingEligible: Calculate.isTrainingEligible(row.status, toDateString(row.paid_date))
             };
         });
 
@@ -449,10 +576,8 @@ export class SnapshotService implements ISnapshotService {
                 new: Calculate.trend(current.commissionNew, previous.commissionNew),
                 recurring: Calculate.trend(current.commissionRecurring, previous.commissionRecurring),
                 referral: Calculate.trend(current.commissionReferral, previous.commissionReferral),
-                total: Calculate.trend(
-                    current.commissionNew + current.commissionRecurring + current.commissionReferral,
-                    previous.commissionNew + previous.commissionRecurring + previous.commissionReferral
-                )
+                training: Calculate.trend(current.commissionTraining, previous.commissionTraining),
+                total: Calculate.trend(totalCommissionOf(current), totalCommissionOf(previous))
             },
             mrc: Calculate.trend(current.totalMrc, previous.totalMrc),
             ...churn,
@@ -477,7 +602,7 @@ export class SnapshotService implements ISnapshotService {
         const aggregatedData = await Promise.all(promises);
 
         return aggregatedData.map(data => ({
-            commission: data.commissionNew + data.commissionRecurring + data.commissionReferral,
+            commission: totalCommissionOf(data),
             mrc: data.totalMrc,
             subscription: data.totalSubscription,
             newCustomer: data.newCustomer,
@@ -675,14 +800,24 @@ export class SnapshotService implements ISnapshotService {
     }
 
     private async aggregateSalesCommission(employeeId: string, startDate: string, endDate: string) {
-        const [internalSnapshots, resellSnapshots, referralSnapshots] = await Promise.all([
+        const [internalSnapshots, resellSnapshots, referralSnapshots, trainingSnapshots] = await Promise.all([
             this.snapshotRepository.getInternalInvoice(employeeId, startDate, endDate),
             this.snapshotRepository.getResellInvoice(employeeId, startDate, endDate),
             // Periode sebelum REFERRAL_FROM tidak mungkin punya komisi referral; tidak perlu query
             endDate >= REFERRAL_FROM
                 ? this.snapshotRepository.getReferralInvoice(employeeId, startDate, endDate)
+                : Promise.resolve([]),
+            // Sama untuk komisi training (SE Komisi Training Berbayar, mulai TRAINING_FROM)
+            endDate >= TRAINING_FROM
+                ? this.snapshotRepository.getTrainingInvoice(employeeId, startDate, endDate)
                 : Promise.resolve([])
         ]);
+
+        // Komisi Training sebagai trainer: masuk Total Commission (dan pool 25% manager), one time,
+        // tidak menambah MRC/subscription/New Customer (SE: bukan new MRC).
+        const commissionTraining = trainingSnapshots.reduce(
+            (sum: number, row: any) => sum + this.trainingCommissionFor(row).commissionAmount, 0
+        );
 
         // Komisi Referral Internal sebagai pemberi lead. Masuk Total Commission (dan pool 25% manager),
         // tapi tidak menambah MRC/subscription/New Customer orang ini (itu milik penjualnya).
@@ -758,7 +893,7 @@ export class SnapshotService implements ISnapshotService {
             if (['new', 'upgrade', 'prorate', 'termin', 'add'].includes(status)) newAccount += Number(row.total_account) || 0;
         }
 
-        return { commissionNew, commissionRecurring, commissionReferral, totalMrc, totalSubscription, subscriptionRecurring, newCustomer: newCustomerIds.size, newAccount, mrcNew, mrcAddon, dealCount: dealKeys.size, dealRows, renewalRows };
+        return { commissionNew, commissionRecurring, commissionReferral, commissionTraining, totalMrc, totalSubscription, subscriptionRecurring, newCustomer: newCustomerIds.size, newAccount, mrcNew, mrcAddon, dealCount: dealKeys.size, dealRows, renewalRows };
     }
 
     async getInternalInvoiceDetail(employeeId: string, startDate: string, endDate: string): Promise<any> {
@@ -933,7 +1068,7 @@ export class SnapshotService implements ISnapshotService {
         const results = await Promise.all(
             employees.map(async (emp) => {
                 const data = await this.aggregateSalesCommission(emp.employeeId, startDate, endDate);
-                const totalCommission = data.commissionNew + data.commissionRecurring + data.commissionReferral;
+                const totalCommission = totalCommissionOf(data);
 
                 return {
                     employeeId: emp.employeeId,
@@ -965,7 +1100,7 @@ export class SnapshotService implements ISnapshotService {
         }
         const roster = Array.from(rosterMap.values());
 
-        const zeroData = { commissionNew: 0, commissionRecurring: 0, commissionReferral: 0, totalMrc: 0, totalSubscription: 0, newCustomer: 0, newAccount: 0 };
+        const zeroData = { commissionNew: 0, commissionRecurring: 0, commissionReferral: 0, commissionTraining: 0, totalMrc: 0, totalSubscription: 0, newCustomer: 0, newAccount: 0 };
 
         const results = await Promise.all(
             roster.map(async (emp) => {
@@ -989,7 +1124,7 @@ export class SnapshotService implements ISnapshotService {
                     name: emp.name,
                     photoProfile: emp.photoProfile,
                     monthly: monthlyData.map(data => {
-                        const totalCommission = data.commissionNew + data.commissionRecurring + data.commissionReferral;
+                        const totalCommission = totalCommissionOf(data);
                         return {
                             commission: totalCommission,
                             mrc: data.totalMrc,
@@ -1021,19 +1156,20 @@ export class SnapshotService implements ISnapshotService {
             commissionNew: acc.commissionNew + data.commissionNew,
             commissionRecurring: acc.commissionRecurring + data.commissionRecurring,
             commissionReferral: acc.commissionReferral + data.commissionReferral,
+            commissionTraining: acc.commissionTraining + data.commissionTraining,
             totalMrc: acc.totalMrc + data.totalMrc,
             totalSubscription: acc.totalSubscription + data.totalSubscription,
             subscriptionRecurring: acc.subscriptionRecurring + data.subscriptionRecurring,
             newCustomer: acc.newCustomer + data.newCustomer,
             newAccount: acc.newAccount + data.newAccount
-        }), { commissionNew: 0, commissionRecurring: 0, commissionReferral: 0, totalMrc: 0, totalSubscription: 0, subscriptionRecurring: 0, newCustomer: 0, newAccount: 0 });
+        }), { commissionNew: 0, commissionRecurring: 0, commissionReferral: 0, commissionTraining: 0, totalMrc: 0, totalSubscription: 0, subscriptionRecurring: 0, newCustomer: 0, newAccount: 0 });
 
         const current = sumData(currentResults);
         const previous = sumData(previousResults);
 
-        // Total komisi tim termasuk komisi referral staff (pool 25% manager ikut)
-        const currentTotal = current.commissionNew + current.commissionRecurring + current.commissionReferral;
-        const previousTotal = previous.commissionNew + previous.commissionRecurring + previous.commissionReferral;
+        // Total komisi tim termasuk komisi referral & training staff (pool 25% manager ikut)
+        const currentTotal = totalCommissionOf(current);
+        const previousTotal = totalCommissionOf(previous);
 
         // "Cust Lama" = komisi & subscription invoice RECURRING pribadi manager sebagai sales (sales_id = manager),
         // sama dengan tabel "Manager's own recurring invoices". Invoice new/upgrade/prorate/add milik manager
@@ -1076,6 +1212,7 @@ export class SnapshotService implements ISnapshotService {
                 new: Calculate.trend(current.commissionNew, previous.commissionNew),
                 recurring: Calculate.trend(current.commissionRecurring, previous.commissionRecurring),
                 referral: Calculate.trend(current.commissionReferral, previous.commissionReferral),
+                training: Calculate.trend(current.commissionTraining, previous.commissionTraining),
                 total: Calculate.trend(currentTotal, previousTotal),
                 custLama: custLamaCommission
             },
@@ -1111,15 +1248,16 @@ export class SnapshotService implements ISnapshotService {
                 commissionNew: acc.commissionNew + data.commissionNew,
                 commissionRecurring: acc.commissionRecurring + data.commissionRecurring,
                 commissionReferral: acc.commissionReferral + data.commissionReferral,
+                commissionTraining: acc.commissionTraining + data.commissionTraining,
                 totalMrc: acc.totalMrc + data.totalMrc,
                 totalSubscription: acc.totalSubscription + data.totalSubscription,
                 newCustomer: acc.newCustomer + data.newCustomer,
                 newAccount: acc.newAccount + data.newAccount
-            }), { commissionNew: 0, commissionRecurring: 0, commissionReferral: 0, totalMrc: 0, totalSubscription: 0, newCustomer: 0, newAccount: 0 });
+            }), { commissionNew: 0, commissionRecurring: 0, commissionReferral: 0, commissionTraining: 0, totalMrc: 0, totalSubscription: 0, newCustomer: 0, newAccount: 0 });
 
         return monthlyResults.map(staffResults => {
             const data = sumData(staffResults);
-            const totalCommission = data.commissionNew + data.commissionRecurring + data.commissionReferral;
+            const totalCommission = totalCommissionOf(data);
             return {
                 managerCommission: totalCommission * 0.25,
                 commission: totalCommission,
