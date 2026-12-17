@@ -6,6 +6,7 @@ import { dashboardPool, nisPool } from '../config/database';
 import { PeriodHelper } from '../helper/period';
 import { PeriodClosureRepository } from '../repository/period-closure.repository';
 import { PeriodClosureService } from '../service/period-closure.service';
+import { SyncRunRepository } from '../repository/sync-run.repository';
 import { format } from 'date-fns';
 import { EmployeeRepository } from '../repository/employee.repository';
 
@@ -15,6 +16,11 @@ const snapshotRepository = new SnapshotRepository(dashboardPool);
 const snapshotService = new SnapshotService(snapshotRepository, nisService);
 const periodHelper = new PeriodHelper();
 const periodClosureService = new PeriodClosureService(new PeriodClosureRepository(dashboardPool));
+const syncRunRepository = new SyncRunRepository(dashboardPool);
+// Siapa yang menjalankan: 'cron' (default) atau email admin dari tombol Sync di halaman Close Periode
+const triggeredBy = process.env.SYNC_TRIGGERED_BY || 'cron';
+// Cron menunggu maksimal 30 menit kalau sync lain untuk job ini sedang jalan
+const LOCK_WAIT_SECONDS = 1800;
 const employeeRepository = new EmployeeRepository(dashboardPool);
 
 // SE booster 15%: pelanggan internet bisnis (access_business) juga dihitung cross-sell, selain produk resell/digital.
@@ -28,19 +34,20 @@ function crossSellCount(row: any): number {
     return digital + internet;
 }
 
-async function syncInternalInvoices(startDate: string, endDate: string) {
+async function syncInternalInvoices(startDate: string, endDate: string): Promise<{ successCount: number; errorCount: number; fatal: string | null }> {
     console.log('[SYNC] Starting internal invoice synchronization from NIS...');
+    let successCount = 0;
+    let errorCount = 0;
 
     try {
-        console.log(`[SYNC] Deleting existing internal invoices from ${startDate} to ${endDate}...`);
-        await snapshotService.deleteSnapshotByDateRangeAndType(startDate, endDate, 'internal');
-
         console.log(`[SYNC] Fetching internal invoices from ${startDate} to ${endDate}...`);
         const rows = await nisService.getInternalByDateRange(startDate, endDate);
+        // Hapus snapshot lama baru setelah data NIS berhasil diambil, supaya kalau koneksi NIS gagal
+        // data periode tidak kosong (snapshot is_adjust = 1 tidak ikut dihapus)
+        console.log(`[SYNC] Deleting existing internal invoices from ${startDate} to ${endDate}...`);
+        await snapshotService.deleteSnapshotByDateRangeAndType(startDate, endDate, 'internal');
         console.log(`[SYNC] Found ${rows.length} internal invoices.`);
 
-        let successCount = 0;
-        let errorCount = 0;
 
         for (const row of rows) {
             try {
@@ -132,10 +139,24 @@ async function syncInternalInvoices(startDate: string, endDate: string) {
         }
 
         console.log(`[SYNC] Completed! Success: ${successCount}, Errors: ${errorCount}`);
+        return { successCount, errorCount, fatal: null };
 
     } catch (error: any) {
         console.error(`[SYNC FATAL ERROR] Synchronization failed: ${error.message}`);
+        return { successCount, errorCount, fatal: String(error.message) };
     }
+}
+
+/** Sync satu rentang dengan kunci per job (tidak bentrok dengan cron / tombol Sync) dan dicatat di sync_runs. */
+async function syncWithLock(startDate: string, endDate: string): Promise<boolean> {
+    const { acquired, result } = await syncRunRepository.withLock('internal', LOCK_WAIT_SECONDS, async () => {
+        const runId = await syncRunRepository.start('internal', startDate, endDate, triggeredBy);
+        const outcome = await syncInternalInvoices(startDate, endDate);
+        await syncRunRepository.finish(runId, outcome.fatal ? 'failed' : 'success', outcome.successCount, outcome.errorCount, outcome.fatal);
+        return !outcome.fatal;
+    });
+    if (!acquired) console.error(`[SYNC] Skip ${startDate} to ${endDate}: sync internal lain masih berjalan`);
+    return acquired && !!result;
 }
 
 /**
@@ -199,6 +220,7 @@ async function main() {
         await carryOverLateImplementators();
     }
 
+    let failed = false;
     for (const { startDate, endDate } of periods) {
         // Periode yang sudah di-close (period_closures) tidak di-sync ulang, supaya datanya tidak berubah
         const closed = await periodClosureService.closedPeriodsInRange(startDate, endDate);
@@ -206,10 +228,10 @@ async function main() {
             console.log(`[SYNC] Skip ${startDate} to ${endDate}: periode ${closed.join(', ')} sudah di-close`);
             continue;
         }
-        await syncInternalInvoices(startDate, endDate);
+        if (!(await syncWithLock(startDate, endDate))) failed = true;
     }
 
-    process.exit(0);
+    process.exit(failed ? 1 : 0);
 }
 
 main();

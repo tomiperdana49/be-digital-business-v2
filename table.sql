@@ -153,3 +153,19 @@ CREATE TABLE period_closures (
     closed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (year, month)
 );
+
+-- Riwayat run job sync invoice (cron & tombol Sync di halaman Close Periode); disimpan 90 hari
+CREATE TABLE sync_runs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    job VARCHAR(20) NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    triggered_by VARCHAR(255) NOT NULL,
+    status VARCHAR(10) NOT NULL,
+    success_count INT NOT NULL DEFAULT 0,
+    error_count INT NOT NULL DEFAULT 0,
+    message VARCHAR(255) NULL,
+    started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at DATETIME NULL,
+    INDEX idx_sync_runs_range (start_date, end_date, started_at)
+);

@@ -2,6 +2,7 @@ import { Context } from "hono";
 import { ApiResponse } from "../helper/response";
 import { BadRequestException, ForbiddenException } from "../helper/exception";
 import { PeriodClosureService } from "../service/period-closure.service";
+import { PeriodSyncService } from "../service/period-sync.service";
 import { config } from "../config/app";
 
 const canClose = (user: any): boolean =>
@@ -17,7 +18,10 @@ const parsePeriod = (yearValue: unknown, monthValue: unknown) => {
 };
 
 export class PeriodClosureController {
-    constructor(private readonly periodClosureService: PeriodClosureService) {}
+    constructor(
+        private readonly periodClosureService: PeriodClosureService,
+        private readonly periodSyncService: PeriodSyncService,
+    ) {}
 
     async list(c: Context) {
         const closures = await this.periodClosureService.list();
@@ -45,5 +49,32 @@ export class PeriodClosureController {
         const { year, month } = parsePeriod(c.req.param('year'), c.req.param('month'));
         await this.periodClosureService.reopen(year, month);
         return ApiResponse.success(c, null, "Period reopened successfully");
+    }
+
+    /** Halaman Sync Data: status sync 12 periode terakhir (+ apakah sudah di-close). */
+    async syncList(c: Context) {
+        const syncs = await this.periodSyncService.recentStatuses();
+        const closures = await this.periodClosureService.list();
+        const closed = new Set(closures.map(row => `${row.year}-${row.month}`));
+        return ApiResponse.success(c, {
+            syncs: syncs.map(sync => ({ ...sync, closed: closed.has(`${sync.year}-${sync.month}`) })),
+            canSync: canClose(c.get('user')),
+        }, "Period sync list retrieved successfully");
+    }
+
+    async syncStatus(c: Context) {
+        const { year, month } = parsePeriod(c.req.query('year'), c.req.query('month'));
+        const status = await this.periodSyncService.status(year, month);
+        return ApiResponse.success(c, status, "Period sync status retrieved successfully");
+    }
+
+    /** Sync ulang satu periode dari NIS sekarang (sebelum close). Jalan di background; pantau lewat syncStatus. */
+    async sync(c: Context) {
+        const user = c.get('user');
+        if (!canClose(user)) throw new ForbiddenException('Hanya user tertentu yang bisa sync periode');
+        const body = await c.req.json();
+        const { year, month } = parsePeriod(body.year, body.month);
+        await this.periodSyncService.trigger(year, month, String(user.email));
+        return ApiResponse.success(c, null, "Period sync started");
     }
 }

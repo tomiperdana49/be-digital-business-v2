@@ -10,6 +10,8 @@ import { TvController } from '../controller/tv.controller';
 import { PeriodClosureController } from '../controller/period-closure.controller';
 import { PeriodClosureRepository } from '../repository/period-closure.repository';
 import { PeriodClosureService } from '../service/period-closure.service';
+import { PeriodSyncService } from '../service/period-sync.service';
+import { SyncRunRepository } from '../repository/sync-run.repository';
 import { authMiddleware } from '../middleware/auth.middleware';
 import { adminMiddleware } from '../middleware/admin.middleware';
 import { apiKeyMiddleware } from '../middleware/api-key.middleware';
@@ -53,7 +55,8 @@ const additionalController = new AdditionalController();
 const targetController = new TargetController(targetRepository, employeeService);
 const feedbackController = new FeedbackController(feedbackRepository, employeeService);
 const tvController = new TvController(snapshotService, employeeService, rewardService);
-const periodClosureController = new PeriodClosureController(periodClosureService);
+const periodSyncService = new PeriodSyncService(new SyncRunRepository(dashboardPool), periodClosureService);
+const periodClosureController = new PeriodClosureController(periodClosureService, periodSyncService);
 
 // Akses data karyawan :id: admin, diri sendiri, atau atasannya
 const employeeAccess = hierarchyMiddleware(employeeService);
@@ -116,6 +119,10 @@ api.get('/period/closure/status', authMiddleware, (c) => periodClosureController
 api.get('/period/closure', authMiddleware, adminMiddleware, (c) => periodClosureController.list(c));
 api.post('/period/closure', authMiddleware, adminMiddleware, (c) => periodClosureController.close(c));
 api.delete('/period/closure/:year/:month', authMiddleware, adminMiddleware, (c) => periodClosureController.reopen(c));
+// Halaman Sync Data: sync ulang satu periode dari NIS sekarang (hanya PERIOD_CLOSER_EMAILS); status untuk memantau prosesnya
+api.get('/period/sync', authMiddleware, adminMiddleware, (c) => periodClosureController.syncList(c));
+api.get('/period/sync/status', authMiddleware, adminMiddleware, (c) => periodClosureController.syncStatus(c)); // ?year=&month=
+api.post('/period/sync', authMiddleware, adminMiddleware, (c) => periodClosureController.sync(c));
 
 // Feedback Routes (disimpan di Google Sheet; list dilihat langsung di sheet)
 api.post('/feedback', authMiddleware, (c) => feedbackController.create(c));
