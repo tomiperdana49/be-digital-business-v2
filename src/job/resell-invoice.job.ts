@@ -28,6 +28,9 @@ const REISSUED_NEW_FROM = '2026-10-26';
 // Prorate awal layanan baru (tanpa invoice bulan penuh pertama di periode yang sama) dijadikan 'new' hanya mulai
 // periode Nov 2026, supaya periode lama tidak berubah.
 const INITIAL_PRORATE_NEW_FROM = '2026-10-26';
+// Prorate perpanjangan (layanan lama, tanpa new_subscription; lihat is_renewal_prorate) dijadikan 'recurring'
+// hanya mulai periode Des 2026, supaya periode lama tidak berubah.
+const RENEWAL_PRORATE_RECURRING_FROM = '2026-11-26';
 
 /**
  * Invoice bulanan pertama yang sebenarnya prorate (aktivasi di tengah bulan) tapi NIS tidak menandainya:
@@ -108,6 +111,12 @@ async function syncResellInvoices(startDate: string, endDate: string): Promise<{
                     && !firstFullServiceIds.has(row.customer_service_id) && row.paid_date
                     && format(new Date(row.paid_date), 'yyyy-MM-dd') >= INITIAL_PRORATE_NEW_FROM) {
                     status = 'new';
+                }
+                // Prorate perpanjangan (layanan sudah pernah dibayar, new_subscription = 0): tagihan disamakan ke awal
+                // bulan, bukan penjualan baru -> recurring (tanpa New MRC). Contoh: AI 2085492/2085493.
+                if (status === 'prorate' && Number(row.is_renewal_prorate) === 1 && row.paid_date
+                    && format(new Date(row.paid_date), 'yyyy-MM-dd') >= RENEWAL_PRORATE_RECURRING_FROM) {
+                    status = 'recurring';
                 }
                 // Baris invoice baru yang diterbitkan ulang NIS tanpa tanda new_subscription (lihat is_reissued_new)
                 if (status === 'recurring' && Number(row.is_reissued_new) === 1 && row.paid_date

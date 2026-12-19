@@ -249,7 +249,23 @@ export class NisRepository implements INisRepository {
                                 OR EXISTS (SELECT 1 FROM NewCustomerInvoiceBatch pd_b WHERE pd_b.AI = pd_n.AI))
                         LIMIT 1
                     ) IS NULL
-                ) AS is_reissued_new
+                ) AS is_reissued_new,
+                -- Prorate tanpa new_subscription pada layanan yang sudah pernah dibayar = perpanjangan yang tagihannya
+                -- disamakan ke awal bulan (mis. tahunan -> bulanan), bukan penjualan baru. Contoh: 0200365533,
+                -- AI 2085492/2085493 (tagihan lama s.d. 14 Des, prorate 15-31 Des). Hanya dihitung untuk baris prorate.
+                (nciit.is_prorata = 1 AND nciit.new_subscription = 0
+                    AND (
+                        SELECT 1
+                        FROM CustomerInvoiceTemp rn_cit
+                        JOIN NewCustomerInvoice rn_nci ON rn_nci.Id = rn_cit.InvoiceNum AND rn_nci.No = rn_cit.Urut
+                        JOIN NewCustomerInvoiceInternetCounter rn_n ON rn_n.AI = rn_nci.AI
+                        WHERE rn_cit.CustServId = cit.CustServId
+                            AND rn_n.AI < nciit.AI
+                            AND (rn_n.trx_date IS NOT NULL
+                                OR EXISTS (SELECT 1 FROM NewCustomerInvoiceBatch rn_b WHERE rn_b.AI = rn_n.AI))
+                        LIMIT 1
+                    ) IS NOT NULL
+                ) AS is_renewal_prorate
             FROM NewCustomerInvoiceInternetCounter nciit
             LEFT JOIN NewCustomerInvoice nci 
                 ON nciit.AI = nci.AI
